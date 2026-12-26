@@ -95,7 +95,7 @@ func voteHandler(a Account) func(context.Context, *mcp.CallToolRequest, PkgInput
 		if err != nil {
 			return nil, CommandOutput{}, err
 		}
-		return nil, CommandOutput{Output: commandText(res)}, nil
+		return nil, CommandOutput{Output: commandText(res.Stdout, res.Stderr)}, nil
 	}
 }
 
@@ -105,7 +105,7 @@ func unvoteHandler(a Account) func(context.Context, *mcp.CallToolRequest, PkgInp
 		if err != nil {
 			return nil, CommandOutput{}, err
 		}
-		return nil, CommandOutput{Output: commandText(res)}, nil
+		return nil, CommandOutput{Output: commandText(res.Stdout, res.Stderr)}, nil
 	}
 }
 
@@ -115,7 +115,7 @@ func flagHandler(a Account) func(context.Context, *mcp.CallToolRequest, FlagInpu
 		if err != nil {
 			return nil, CommandOutput{}, err
 		}
-		return nil, CommandOutput{Output: commandText(res)}, nil
+		return nil, CommandOutput{Output: commandText(res.Stdout, res.Stderr)}, nil
 	}
 }
 
@@ -125,7 +125,7 @@ func unflagHandler(a Account) func(context.Context, *mcp.CallToolRequest, PkgInp
 		if err != nil {
 			return nil, CommandOutput{}, err
 		}
-		return nil, CommandOutput{Output: commandText(res)}, nil
+		return nil, CommandOutput{Output: commandText(res.Stdout, res.Stderr)}, nil
 	}
 }
 
@@ -135,7 +135,7 @@ func adoptHandler(a Account) func(context.Context, *mcp.CallToolRequest, PkgInpu
 		if err != nil {
 			return nil, CommandOutput{}, err
 		}
-		return nil, CommandOutput{Output: commandText(res)}, nil
+		return nil, CommandOutput{Output: commandText(res.Stdout, res.Stderr)}, nil
 	}
 }
 
@@ -145,7 +145,7 @@ func disownHandler(a Account) func(context.Context, *mcp.CallToolRequest, PkgInp
 		if err != nil {
 			return nil, CommandOutput{}, err
 		}
-		return nil, CommandOutput{Output: commandText(res)}, nil
+		return nil, CommandOutput{Output: commandText(res.Stdout, res.Stderr)}, nil
 	}
 }
 
@@ -155,7 +155,7 @@ func restoreHandler(a Account) func(context.Context, *mcp.CallToolRequest, PkgIn
 		if err != nil {
 			return nil, CommandOutput{}, err
 		}
-		return nil, CommandOutput{Output: commandText(res)}, nil
+		return nil, CommandOutput{Output: commandText(res.Stdout, res.Stderr)}, nil
 	}
 }
 
@@ -165,7 +165,7 @@ func setKeywordsHandler(a Account) func(context.Context, *mcp.CallToolRequest, S
 		if err != nil {
 			return nil, CommandOutput{}, err
 		}
-		return nil, CommandOutput{Output: commandText(res)}, nil
+		return nil, CommandOutput{Output: commandText(res.Stdout, res.Stderr)}, nil
 	}
 }
 
@@ -175,7 +175,7 @@ func setComaintainersHandler(a Account) func(context.Context, *mcp.CallToolReque
 		if err != nil {
 			return nil, CommandOutput{}, err
 		}
-		return nil, CommandOutput{Output: commandText(res)}, nil
+		return nil, CommandOutput{Output: commandText(res.Stdout, res.Stderr)}, nil
 	}
 }
 
@@ -185,7 +185,7 @@ func listReposHandler(a Account) func(context.Context, *mcp.CallToolRequest, str
 		if err != nil {
 			return nil, CommandOutput{}, err
 		}
-		return nil, CommandOutput{Output: commandText(res)}, nil
+		return nil, CommandOutput{Output: commandText(res.Stdout, res.Stderr)}, nil
 	}
 }
 
@@ -195,6 +195,6 @@ func helpHandler(a Account) func(context.Context, *mcp.CallToolRequest, struct{}
 		if err != nil {
 			return nil, CommandOutput{}, err
 		}
-		return nil, CommandOutput{Output: commandText(res)}, nil
+		return nil, CommandOutput{Output: commandText(res.Stdout, res.Stderr)}, nil
 	}
 }
