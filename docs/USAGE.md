@@ -16,6 +16,8 @@ does not decide when to ask for confirmation:
 agent → MCP client (permissions: allow / ask)
       → aur-mcp tool handler (validation, result formatting)
       → ssh aur.archlinux.org <AUR command>   or   HTTPS GET /rpc/v5/...
+      → git clone/pull/push aur@aur.archlinux.org/<pkgbase>.git (working copy
+        under --root)
 ```
 
 - **The agent** decides which tool to call and with which arguments.
@@ -49,10 +51,16 @@ agent → MCP client (permissions: allow / ask)
 
 3. Verify your AUR account email address on the AUR website.
 
-4. Add the server and permissions to `opencode.json` (full snippet in the
+4. For git work: install `git` and configure `user.name`/`user.email` for
+   commits (the server does not commit). Add `--root` with an absolute path
+   to the `command` array (default `~/aur-pkgs`); a relative path exits 1
+   with `aur-mcp: --root must be an absolute path: "<path>"`.
+
+5. Add the server and permissions to `opencode.json` (full snippet in the
    README). Mutating tools should be `ask`; read-only tools can be `allow`.
 
-5. Start a new client session and ask for something read-only first.
+6. Start a new client session and ask for something read-only first.
+
 
 ## 3. Read-only scenarios
 
@@ -175,7 +183,63 @@ Prompt: *"Disown `yay`."*
 - This is a significant, user-visible change; consider revoking it only by
   re-adopting the package through the normal process.
 
-## 5. Reading results and errors
+## 5. Git workflow
+
+The `aur_pkg_*` tools clone, pull, and push package bases over git/SSH.
+Local working copies live under the `--root` directory (`<root>/<pkgbase>`,
+default `~/aur-pkgs`; see the README for the `--root` flag). The server never
+commits or edits files: the agent makes changes with its normal shell/file
+tools and commits locally (git needs configured `user.name`/`user.email`),
+then asks the server to push. `aur_pkg_clone`, `aur_pkg_pull`, and
+`aur_pkg_push` are mutating and should be `ask`; `aur_pkg_list` is
+read-only and can stay `allow`.
+
+### 5.1. Update an existing package
+
+Prompt: *"Update `yay` on AUR."*
+
+1. Clone: `aur_pkg_clone` `{"pkgbase": "yay"}` — creates `<root>/yay`. An
+   existing directory is an error; the server never overwrites it.
+2. Edit the files in `<root>/yay` with your normal tools, then commit locally
+   (`git -C <root>/yay add ...`, `git -C <root>/yay commit ...`).
+3. Push: `aur_pkg_push` `{"pkgbase": "yay"}` — sends `HEAD` to
+   `refs/heads/master` at the fixed URL
+   `ssh://aur@aur.archlinux.org/yay.git`. No `--force`, no tags.
+
+### 5.2. Publish a new package
+
+Prompt: *"Publish a new package `my-pkg` on AUR."*
+
+1. `aur_pkg_clone` `{"pkgbase": "my-pkg"}` — AUR returns an empty
+   repository; the local branch is `master` (via `init.defaultBranch`).
+2. Create `PKGBUILD` and `.SRCINFO` in `<root>/my-pkg`, then
+   `git add`, `git commit` (needs `user.name`/`user.email`).
+3. `aur_pkg_push` `{"pkgbase": "my-pkg"}` — creates the package base in
+   AUR (confirmation `ask` applies). Pushing a new package requires a
+   verified AUR email.
+
+### 5.3. Refresh before editing
+
+`aur_pkg_pull` `{"pkgbase": "yay"}` does a `--ff-only` pull from the fixed
+URL. If local and remote history have diverged, pull fails and leaves the
+working copy untouched — resolve the divergence manually with your own git,
+then push.
+
+### 5.4. List local copies
+
+`aur_pkg_list` `{}` returns `{"repositories": [...]}` with the package
+bases present under the root. If the root directory does not exist, the
+list is empty.
+
+### 5.5. What there is not
+
+- No deletion: SSH has no delete command. A maintainer can `aur_disown`
+  (v1) or file a web deletion request; a deleted package can be restored
+  with `aur_restore`.
+- No force-push, tags, or other branches; no server-side commits.
+- No package building (`makepkg`, `namcap`, ...).
+
+## 6. Reading results and errors
 
 | Situation | What the tool returns |
 |---|---|
@@ -185,31 +249,43 @@ Prompt: *"Disown `yay`."*
 | AUR rejected the command | Error with AUR's stderr message, e.g. `aur 'flag' 'foo' 'x' failed (exit 1): flag: ...` |
 | SSH could not connect / key rejected / host key unknown | Error from `ssh` (timeout, `Permission denied (publickey)`, `Host key verification failed`) |
 | Invalid argument caught locally | Error mentioning `invalid value`; nothing is sent to AUR |
+| `aur_pkg_clone` on an existing directory | Error; the existing working copy is left untouched |
+| `origin remote mismatch` (pull/push) | The working copy's `origin` does not equal `ssh://aur@aur.archlinux.org/<pkgbase>.git`, or a path component is a symlink; fix `origin` manually or re-clone |
+| Pull not fast-forward | Local and remote history diverged; `pull` is `--ff-only` — resolve manually with your own git |
+| `aur_pkg_list` with a missing root | `{"repositories": []}` (empty list) |
+| `--root must be an absolute path` | Relative `--root`; server exits 1 before starting |
+| `git` not found / commit identity unknown | `git` missing from `PATH`, or no `user.name`/`user.email` configured for the agent's commits |
+| Push of a new package rejected | AUR requires a verified email to create a package base |
 
-## 6. Safety practices
+## 7. Safety practices
 
-- Keep all nine mutating tools on `ask`. Never move them to `allow` for an
-  agent you would not trust to change your AUR account by itself.
+- Keep all twelve mutating tools on `ask` (including
+  `aur_pkg_clone`/`aur_pkg_pull`/`aur_pkg_push`). Never move them to
+  `allow` for an agent you would not trust to change your AUR account by
+  itself.
 - Read the confirmation prompt: the tool name and arguments are shown; a
   wrong package name or an unexpectedly broad `set_comaintainers` list is
   visible there.
-- Read-only tools (`aur_search`, `aur_info`, `aur_list_repos`, `aur_help`)
-  make no changes and can safely be `allow`.
+- Read-only tools (`aur_search`, `aur_info`, `aur_list_repos`, `aur_help`,
+  `aur_pkg_list`) make no changes and can safely be `allow`.
 - `adopt`, `disown`, `restore`, `set_keywords`, and `set_comaintainers` are
   the riskiest operations; test with a package you do not care about first,
   or start with votes and flags.
 - The annotations (`readOnlyHint`, `destructiveHint`, `idempotentHint`) are
   hints only — permissions in the client are what actually enforce `ask`.
 
-## 7. What aur-mcp does not do
+## 8. What aur-mcp does not do
 
-- No git clone/push of package bases (planned for v2).
-- No PKGBUILD editing, building, or `namcap` checks.
+- No server-side commits, package deletion, force-push, tags, or other
+  branches (git workflow is clone/pull/push of `master` only; see
+  [section 5](#5-git-workflow)).
+- No PKGBUILD editing (the agent edits files itself), building, or
+  `namcap` checks.
 - No web account settings: password, email, SSH keys, account deletion.
 - No interactive SSH shell (AUR does not offer one).
 - No confirmation dialogs of its own: that is the client's permission layer.
 
-## 8. Troubleshooting in detail
+## 9. Troubleshooting in detail
 
 ### Connection hangs or times out
 
@@ -261,13 +337,28 @@ name. The action name is built as `<server-name>_<tool-name>`, e.g.
 Verify the `command` array contains the absolute binary path and that you
 started a new session after editing the configuration.
 
+### Git workflow errors
+
+- `--root must be an absolute path` — pass an absolute `--root` (e.g.
+  `/home/you/aur-pkgs`) or omit the flag for the default `~/aur-pkgs`.
+- `git` not installed — install it; the server resolves `git` via `PATH`.
+- `origin remote mismatch` — `origin` in the working copy was changed or a
+  path is a symlink. The server refuses pull/push; restore `origin` to
+  `ssh://aur@aur.archlinux.org/<pkgbase>.git` or re-clone.
+- Pull not fast-forward — resolve the divergence manually with your own git
+  (merge/rebase), then push; the server only does `--ff-only`.
+- Commit fails (`Committer identity unknown`) — configure
+  `user.name`/`user.email` for git before committing.
+- Push of a new package rejected — AUR requires a verified email; verify it
+  on the AUR website.
+
 ### RPC errors
 
 The RPC API is rate limited (4000 requests per day per IP) and requires a
 `User-Agent` (the server sends `aur-mcp/<version>`). Search keywords must be
 at least two characters; `aur_info` accepts at most 100 names per call.
 
-## 9. FAQ
+## 10. FAQ
 
 **Does the server read my private key or store secrets?** No. It invokes
 `ssh`, which uses your `ssh-agent` and `known_hosts`.
@@ -284,9 +375,9 @@ AUR does not offer interactive SSH; it only accepts individual commands. This
 is expected.
 
 **Can I use another MCP client?** Yes — any stdio MCP client can launch the
-binary as a subprocess. Set the equivalent of `allow` for the four read-only
-tools and `ask` for the nine mutating tools in that client's permission
-system; naming and syntax differ between clients.
+binary as a subprocess. Set the equivalent of `allow` for the five read-only
+tools (including `aur_pkg_list`) and `ask` for the twelve mutating tools in
+that client's permission system; naming and syntax differ between clients.
 
 **How do I update?** Run
 `go install github.com/bardimnik/aur-mcp/cmd/aur-mcp@latest` again and restart
