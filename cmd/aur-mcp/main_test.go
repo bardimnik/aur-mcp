@@ -32,6 +32,19 @@ func TestRunRejectsPositionalArgs(t *testing.T) {
 	}
 }
 
+func TestRunRejectsRelativeRoot(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	if code := run([]string{"--root", "relative/path"}, &stdout, &stderr); code != 1 {
+		t.Fatalf("exit code = %d, want 1", code)
+	}
+	if stdout.Len() != 0 {
+		t.Errorf("stdout = %q, want empty", stdout.String())
+	}
+	if !strings.Contains(stderr.String(), "absolute path") {
+		t.Errorf("stderr = %q, want it to mention %q", stderr.String(), "absolute path")
+	}
+}
+
 func TestRunRejectsUnknownFlag(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	if code := run([]string{"--bogus"}, &stdout, &stderr); code != 1 {

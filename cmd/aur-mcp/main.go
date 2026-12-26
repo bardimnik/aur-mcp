@@ -7,9 +7,11 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/bardimnik/aur-mcp/internal/gitx"
 	"github.com/bardimnik/aur-mcp/internal/mcpserver"
 	"github.com/bardimnik/aur-mcp/internal/rpc"
 	"github.com/bardimnik/aur-mcp/internal/sshx"
@@ -29,6 +31,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 	fs.SetOutput(stderr)
 	var showVersion bool
 	fs.BoolVar(&showVersion, "version", false, "print version and exit")
+	var root string
+	fs.StringVar(&root, "root", "", "root directory for AUR package working copies (default: ~/aur-pkgs)")
 	if err := fs.Parse(args); err != nil {
 		return 1
 	}
@@ -40,10 +44,18 @@ func run(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stdout, "aur-mcp %s\n", version)
 		return 0
 	}
+	if root != "" && !filepath.IsAbs(root) {
+		fmt.Fprintf(stderr, "aur-mcp: --root must be an absolute path: %q\n", root)
+		return 1
+	}
+	if root == "" {
+		root = defaultRoot()
+	}
 
 	srv := mcpserver.New(mcpserver.Deps{
 		Account: sshx.New(),
 		RPC:     rpc.New(version),
+		Git:     gitx.New(root),
 		Version: version,
 	})
 	if err := srv.Run(context.Background(), &mcp.StdioTransport{}); err != nil {
@@ -51,4 +63,14 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	return 0
+}
+
+// defaultRoot returns ~/aur-pkgs, or "" when the home directory cannot be
+// determined; gitx then reports the error when a tool is called.
+func defaultRoot() string {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return ""
+	}
+	return filepath.Join(home, "aur-pkgs")
 }
