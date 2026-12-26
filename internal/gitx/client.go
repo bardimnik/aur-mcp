@@ -76,6 +76,9 @@ func New(root string) *Client {
 // Clone clones pkgbase into Root/<pkgbase>. It fails if the destination
 // already exists, leaving any existing content untouched.
 func (c *Client) Clone(ctx context.Context, pkgbase string) (Result, error) {
+	if err := ctx.Err(); err != nil {
+		return Result{}, err
+	}
 	path, err := c.workPath(pkgbase)
 	if err != nil {
 		return Result{}, err
@@ -131,16 +134,24 @@ func (c *Client) List(ctx context.Context) ([]string, error) {
 // Pull fast-forwards an existing working copy from its verified origin
 // remote. It refuses diverged histories and never falls back to a merge.
 func (c *Client) Pull(ctx context.Context, pkgbase string) (Result, error) {
-	path, url, err := c.existingWorkPath(ctx, pkgbase)
+	if err := ctx.Err(); err != nil {
+		return Result{}, err
+	}
+	path, _, err := c.existingWorkPath(ctx, pkgbase)
 	if err != nil {
 		return Result{}, err
 	}
-	return c.run(ctx, "", "-C", path, "pull", "--ff-only", url, "master")
+	// Pull through the verified origin remote so refs/remotes/origin/master
+	// is refreshed; pulling by URL would leave the tracking branch stale.
+	return c.run(ctx, "", "-C", path, "pull", "--ff-only", "origin", "master")
 }
 
 // Push pushes HEAD of an existing working copy to master of its verified
 // origin remote. It never uses --force and never pushes tags.
 func (c *Client) Push(ctx context.Context, pkgbase string) (Result, error) {
+	if err := ctx.Err(); err != nil {
+		return Result{}, err
+	}
 	path, url, err := c.existingWorkPath(ctx, pkgbase)
 	if err != nil {
 		return Result{}, err
@@ -151,8 +162,10 @@ func (c *Client) Push(ctx context.Context, pkgbase string) (Result, error) {
 // existingWorkPath validates pkgbase and Root and returns the working copy
 // path together with the expected origin URL, after verifying that the
 // working copy exists and is not a symlink, that <path>/.git is a real
-// directory and not a symlink, and that the origin remote still points at
-// the expected URL.
+// directory and not a symlink, that the repository-local config contains
+// no keys that could rewrite URLs or execute commands, and that both the
+// fetch and push URLs of the origin remote still point at the expected
+// URL.
 func (c *Client) existingWorkPath(ctx context.Context, pkgbase string) (string, string, error) {
 	path, err := c.workPath(pkgbase)
 	if err != nil {
@@ -175,15 +188,64 @@ func (c *Client) existingWorkPath(ctx context.Context, pkgbase string) (string, 
 	if dotGit.Mode()&os.ModeSymlink != 0 || !dotGit.IsDir() {
 		return "", "", fmt.Errorf("%s/.git is not a real directory", path)
 	}
-	url := c.remoteURL(pkgbase)
-	res, err := c.run(ctx, "", "-C", path, "remote", "get-url", "origin")
-	if err != nil {
-		return "", "", fmt.Errorf("get origin remote for %s: %w", path, err)
+	if err := c.rejectUnsafeLocalConfig(ctx, path); err != nil {
+		return "", "", err
 	}
-	if got := strings.TrimSpace(res.Stdout); got != url {
-		return "", "", fmt.Errorf("origin remote mismatch: got %q, want %q", got, url)
+	url := c.remoteURL(pkgbase)
+	for _, args := range [][]string{
+		{"remote", "get-url", "origin"},
+		{"remote", "get-url", "--push", "origin"},
+	} {
+		res, err := c.run(ctx, "", append([]string{"-C", path}, args...)...)
+		if err != nil {
+			return "", "", fmt.Errorf("get origin remote for %s: %w", path, err)
+		}
+		if got := strings.TrimSpace(res.Stdout); got != url {
+			return "", "", fmt.Errorf("origin remote mismatch: got %q, want %q", got, url)
+		}
 	}
 	return path, url, nil
+}
+
+// rejectUnsafeLocalConfig rejects repository-local config keys that could
+// rewrite remote URLs (url.*, include*, filter.*, credential.*, a push URL
+// for origin) or cause git to execute commands (core.sshCommand and other
+// command-valued keys). Checking the fetch URL alone is not enough: a
+// local url.*.pushInsteadOf or include.path can redirect a push past the
+// origin check, and command-valued keys run even on pull. The local config
+// file is read directly with --no-includes so includes cannot hide keys.
+func (c *Client) rejectUnsafeLocalConfig(ctx context.Context, path string) error {
+	res, err := c.run(ctx, "", "-C", path, "config", "--file",
+		filepath.Join(path, ".git", "config"), "--list", "--name-only", "--no-includes")
+	if err != nil {
+		return fmt.Errorf("read repository-local config for %s: %w", path, err)
+	}
+	for _, line := range strings.Split(res.Stdout, "\n") {
+		key := strings.ToLower(strings.TrimSpace(line))
+		if key == "" {
+			continue
+		}
+		if isUnsafeLocalConfigKey(key) {
+			return fmt.Errorf("unsafe repository-local git config key %q in %s", key, path)
+		}
+	}
+	return nil
+}
+
+func isUnsafeLocalConfigKey(key string) bool {
+	for _, prefix := range []string{"url.", "include.", "includeif.", "filter.", "credential."} {
+		if strings.HasPrefix(key, prefix) {
+			return true
+		}
+	}
+	switch key {
+	case "remote.origin.pushurl",
+		"core.sshcommand", "core.hookspath", "core.fsmonitor", "core.askpass",
+		"core.gitproxy", "core.alternaterefscommand", "core.pager",
+		"core.editor", "core.attributesfile":
+		return true
+	}
+	return false
 }
 
 // remoteURL returns the clone URL for pkgbase, applying the default remote

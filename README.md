@@ -211,11 +211,14 @@ Git package tools take `pkgbase` (`aur_pkg_list` takes `{}` and returns
   existing directory is an error (no overwrite). For a new package base, AUR
   returns an empty repository and the local branch is `master`.
 - `aur_pkg_pull`: `{"pkgbase": "yay"}` — `--ff-only`; diverged history fails,
-  resolve it manually with your own git.
+  resolve it manually with your own git. Pull goes through the verified
+  `origin` remote and updates the local tracking branch (`origin/master`),
+  so `git status` does not show a stale ahead state.
 - `aur_pkg_push`: `{"pkgbase": "yay"}` — sends `HEAD` to
   `refs/heads/master` at the fixed URL `ssh://aur@aur.archlinux.org/<pkgbase>.git`;
   no `--force` and no tags. Pushing a new package base creates it in AUR.
-  `origin` must match that URL; a tampered `origin` or symlink is an error.
+  Both the fetch and push URLs of `origin` must match that URL; a tampered
+  `origin` or a symlinked working-copy path or `.git` is an error.
 - `aur_pkg_list`: `{}` — lists local copies under the root; a missing root
   yields an empty list.
 - The server never commits: the agent edits files and commits with its own
@@ -236,7 +239,7 @@ Git package tools take `pkgbase` (`aur_pkg_list` takes `{}` and returns
 | `warning: ...` text in a successful result | Some commands (`adopt`, `restore`) print warnings to stderr while succeeding; the server returns them as part of the output. |
 | `aur-mcp: --root must be an absolute path: "<path>"` (exit 1) | `--root` was given a relative path; pass an absolute path (e.g. `/home/you/aur-pkgs`) or omit the flag for the default `~/aur-pkgs`. |
 | `git` not found / exec error from a git tool | `git` is not installed or not on `PATH` for the process running `aur-mcp`; install git and restart the client. |
-| `origin remote mismatch: got "...", want "ssh://aur@aur.archlinux.org/..."` | The working copy's `origin` was changed (or is a symlink); the server refuses pull/push. Fix `origin` manually or re-clone. |
+| `origin remote mismatch: got "...", want "ssh://aur@aur.archlinux.org/..."` | The working copy's `origin` URL was changed; the server refuses pull/push. (A symlinked working-copy path or `.git` is rejected separately.) Fix `origin` manually or re-clone. |
 | Pull fails: not a fast-forward | Local and remote history have diverged; `pull` is `--ff-only`. Merge/rebase manually with your own git, then push. |
 | Commit fails: `Committer identity unknown` | No `user.name`/`user.email` configured for git; set them (`git config --global user.name ...`) and commit again. |
 | Push of a new package rejected | AUR requires a verified email for creating a package base; verify your account email on the AUR website. |
