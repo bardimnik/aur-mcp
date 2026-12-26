@@ -1,0 +1,207 @@
+// Package gitx manages local AUR working copies with the git binary.
+//
+// Every invocation is an argv array passed to exec.CommandContext, never a
+// shell string. Git is isolated from the user and system configuration and
+// from hooks, and uses a non-interactive SSH command, so a clone cannot be
+// influenced by local git config or by scripts in the repository.
+package gitx
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/bardimnik/aur-mcp/internal/validate"
+)
+
+// DefaultGitPath is the git binary used when Client.GitPath is empty.
+const DefaultGitPath = "git"
+
+// DefaultRemoteBase is the AUR remote base used when Client.RemoteBase is
+// empty.
+const DefaultRemoteBase = "ssh://aur@aur.archlinux.org/"
+
+// defaultSSHCommand is the SSH command used for git transport.
+const defaultSSHCommand = "ssh -o BatchMode=yes -o ConnectTimeout=15"
+
+// Result holds the captured output of a completed git invocation.
+type Result struct {
+	Stdout string
+	Stderr string
+}
+
+// CommandError describes a failed git invocation.
+type CommandError struct {
+	Command  string
+	ExitCode int
+	Stderr   string
+	Err      error
+}
+
+// Error returns a human-readable description of the failure.
+func (e *CommandError) Error() string {
+	if e.Stderr != "" {
+		return fmt.Sprintf("git %s failed (exit %d): %s", e.Command, e.ExitCode, e.Stderr)
+	}
+	if e.Err != nil {
+		return fmt.Sprintf("git %s failed: %v", e.Command, e.Err)
+	}
+	return fmt.Sprintf("git %s failed (exit %d)", e.Command, e.ExitCode)
+}
+
+// Unwrap returns the underlying execution error.
+func (e *CommandError) Unwrap() error {
+	return e.Err
+}
+
+// Client manages AUR working copies rooted at Root.
+type Client struct {
+	Root       string
+	GitPath    string
+	RemoteBase string
+}
+
+// New returns a Client for root with the default git path and remote base.
+func New(root string) *Client {
+	return &Client{Root: root, GitPath: DefaultGitPath, RemoteBase: DefaultRemoteBase}
+}
+
+// Clone clones pkgbase into Root/<pkgbase>. It fails if the destination
+// already exists, leaving any existing content untouched.
+func (c *Client) Clone(ctx context.Context, pkgbase string) (Result, error) {
+	path, err := c.workPath(pkgbase)
+	if err != nil {
+		return Result{}, err
+	}
+	if _, err := os.Lstat(path); err == nil {
+		return Result{}, fmt.Errorf("working copy already exists: %s", path)
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return Result{}, fmt.Errorf("stat working copy %s: %w", path, err)
+	}
+	if err := os.MkdirAll(c.Root, 0o755); err != nil {
+		return Result{}, fmt.Errorf("create root %s: %w", c.Root, err)
+	}
+	return c.run(ctx, "", "-c", "init.defaultBranch=master", "clone", "--origin", "origin", c.remoteURL(pkgbase), path)
+}
+
+// List returns the sorted package base names of valid working copies under
+// Root. A missing Root yields an empty, non-nil slice.
+func (c *Client) List(ctx context.Context) ([]string, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if c.Root == "" || !filepath.IsAbs(c.Root) {
+		return nil, fmt.Errorf("root %q must be an absolute path", c.Root)
+	}
+	entries, err := os.ReadDir(c.Root)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return []string{}, nil
+		}
+		return nil, err
+	}
+	result := []string{}
+	for _, entry := range entries {
+		if entry.Type()&os.ModeSymlink != 0 {
+			continue
+		}
+		if err := validate.PackageBase(entry.Name()); err != nil {
+			continue
+		}
+		info, err := os.Lstat(filepath.Join(c.Root, entry.Name(), ".git"))
+		if err != nil {
+			continue
+		}
+		if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+			continue
+		}
+		result = append(result, entry.Name())
+	}
+	sort.Strings(result)
+	return result, nil
+}
+
+// remoteURL returns the clone URL for pkgbase, applying the default remote
+// base when RemoteBase is empty.
+func (c *Client) remoteURL(pkgbase string) string {
+	base := c.RemoteBase
+	if base == "" {
+		base = DefaultRemoteBase
+	}
+	return strings.TrimRight(base, "/") + "/" + pkgbase + ".git"
+}
+
+// workPath validates pkgbase and Root and returns Root/<pkgbase>, ensuring
+// the result stays inside Root.
+func (c *Client) workPath(pkgbase string) (string, error) {
+	if err := validate.PackageBase(pkgbase); err != nil {
+		return "", err
+	}
+	if c.Root == "" || !filepath.IsAbs(c.Root) {
+		return "", fmt.Errorf("root %q must be an absolute path", c.Root)
+	}
+	path := filepath.Join(c.Root, pkgbase)
+	cleanRoot := filepath.Clean(c.Root)
+	prefix := cleanRoot
+	if !strings.HasSuffix(prefix, string(os.PathSeparator)) {
+		prefix += string(os.PathSeparator)
+	}
+	if !strings.HasPrefix(filepath.Clean(path), prefix) {
+		return "", fmt.Errorf("working copy path %q escapes root %q", path, c.Root)
+	}
+	return path, nil
+}
+
+// run executes the git binary with args, prefixed by the hooks isolation
+// flag, and returns the captured output together with any error. The
+// Result is returned even when the invocation fails.
+func (c *Client) run(ctx context.Context, dir string, args ...string) (Result, error) {
+	gitPath := c.GitPath
+	if gitPath == "" {
+		gitPath = DefaultGitPath
+	}
+	fullArgs := append([]string{"-c", "core.hooksPath=/dev/null"}, args...)
+
+	var out, errBuf bytes.Buffer
+	cmd := exec.CommandContext(ctx, gitPath, fullArgs...)
+	if dir != "" {
+		cmd.Dir = dir
+	}
+	cmd.Env = append(os.Environ(),
+		"GIT_CONFIG_GLOBAL=/dev/null",
+		"GIT_CONFIG_SYSTEM=/dev/null",
+		"GIT_CONFIG_NOSYSTEM=1",
+		"GIT_TERMINAL_PROMPT=0",
+		"GIT_SSH_COMMAND="+defaultSSHCommand,
+	)
+	cmd.Stdout = &out
+	cmd.Stderr = &errBuf
+	cmd.WaitDelay = 2 * time.Second
+
+	if err := cmd.Run(); err != nil {
+		return Result{Stdout: out.String(), Stderr: errBuf.String()}, &CommandError{
+			Command:  strings.Join(fullArgs, " "),
+			ExitCode: exitCode(err),
+			Stderr:   strings.TrimSpace(errBuf.String()),
+			Err:      err,
+		}
+	}
+	return Result{Stdout: out.String(), Stderr: errBuf.String()}, nil
+}
+
+// exitCode returns the process exit code, or -1 for errors that are not
+// *exec.ExitError (for example, a missing binary or a cancelled context).
+func exitCode(err error) int {
+	var exitErr *exec.ExitError
+	if errors.As(err, &exitErr) {
+		return exitErr.ExitCode()
+	}
+	return -1
+}
