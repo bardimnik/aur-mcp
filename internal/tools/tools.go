@@ -48,10 +48,10 @@ type CommandOutput struct {
 	Output string `json:"output"`
 }
 
-// Register adds all tools to s. RPC tools are added by registerRPC,
-// which Task 5 will wire in here.
+// Register adds all tools to s.
 func Register(s *mcp.Server, d Deps) {
 	registerAccount(s, d.Account)
+	registerRPC(s, d.RPC)
 }
 
 // commandText renders a command result as a single string: the trimmed
