@@ -180,7 +180,10 @@ func TestSSHBinaryMissing(t *testing.T) {
 		t.Fatal("Help returned nil error for missing ssh binary")
 	}
 	var ce *CommandError
-	if errors.As(err, &ce) && ce.ExitCode != -1 {
+	if !errors.As(err, &ce) {
+		t.Fatalf("error is %T, want *CommandError", err)
+	}
+	if ce.ExitCode != -1 {
 		t.Errorf("ExitCode = %d, want -1 for non-ExitError", ce.ExitCode)
 	}
 	_ = res

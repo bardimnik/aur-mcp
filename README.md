@@ -14,7 +14,7 @@ Before using `aur-mcp`, set up the following:
 - An SSH private key loaded in `ssh-agent` and registered as an SSH key on
   your AUR account.
 - A `known_hosts` entry for `aur.archlinux.org`. Run
-  `ssh aur.archlinux.org` once manually (or use `ssh ... StrictHostKeyChecking=accept-new`)
+  `ssh aur.archlinux.org` once manually (or `ssh -o StrictHostKeyChecking=accept-new aur.archlinux.org`)
   and accept the host key. The server runs `ssh` in batch mode, so it will
   not prompt for the host key.
 - Your AUR account email address verified. AUR rejects mutating commands
@@ -99,10 +99,11 @@ In your OpenCode configuration (`opencode.json`):
 Replace `/path/to/aur-mcp` with the location of the installed binary (for
 example, `$HOME/go/bin/aur-mcp` after `go install`).
 
-The `aur-mcp_` prefix in `action` values comes from the server name
-(`"aur-mcp"` in the `mcp.servers` section above). If you register the server
-under a different name, use that name as the prefix instead — the
-tool-name part after the underscore is the same in every client.
+The `aur-mcp_aur_vote`-style `action` names are how OpenCode addresses MCP
+tools: it prefixes each tool name with the server name (`"aur-mcp"` in the
+`mcp.servers` section above) and an underscore. If you register the server
+under a different name in OpenCode, use that name as the prefix instead.
+Other clients may name or scope MCP tool permissions differently.
 
 Other MCP clients use their own configuration format; apply the same rule:
 `allow` for the four read-only tools, `ask` for the nine mutating ones.

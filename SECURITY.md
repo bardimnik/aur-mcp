@@ -27,8 +27,9 @@ server does and does not guarantee.
 ## What the server guarantees
 
 - **Fixed destination.** Account commands go only to host `aur.archlinux.org`
-  as user `aur`, via the `ssh` binary found on `PATH`. Neither host nor
-  binary path can be set by tool arguments or environment variables.
+  as user `aur`, via the fixed binary name `ssh` resolved through `PATH`.
+  Neither the host, the user, nor the binary name can be set by tool
+  arguments or environment variables.
 - **Whitelist of commands.** Only the 11 AUR SSH commands exposed by the
   tools can be sent: `vote`, `unvote`, `flag`, `unflag`, `adopt`, `disown`,
   `restore`, `set-keywords`, `set-comaintainers`, `list-repos`, and `help`.

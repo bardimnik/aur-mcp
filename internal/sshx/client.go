@@ -45,7 +45,7 @@ func (e *CommandError) Error() string {
 		return fmt.Sprintf("aur %s failed (exit %d): %s", e.Command, e.ExitCode, e.Stderr)
 	}
 	if e.Err != nil {
-		return e.Err.Error()
+		return fmt.Sprintf("aur %s failed: %v", e.Command, e.Err)
 	}
 	return fmt.Sprintf("aur %s failed (exit %d)", e.Command, e.ExitCode)
 }
@@ -169,8 +169,8 @@ func quote(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 
-// args builds the ssh argv for a remote command, applying defaults
-// for empty Path/Host fields.
+// args builds the ssh argv for a remote command, applying the default
+// host for an empty Host field.
 func (c *Client) args(remoteCommand string) []string {
 	host := c.Host
 	if host == "" {

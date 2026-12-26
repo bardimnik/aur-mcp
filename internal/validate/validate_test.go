@@ -20,6 +20,7 @@ func TestPackageBase(t *testing.T) {
 		value string
 		want  bool // true if valid
 	}{
+		{"valid min length", "ab", true},
 		{"valid simple", "yay", true},
 		{"valid hyphen", "python-foo", true},
 		{"valid digits hyphen", "lib32-glibc", true},
@@ -65,6 +66,7 @@ func TestComment(t *testing.T) {
 		{"valid spaces", "a b c", true},
 		{"valid apostrophe", "it's broken", true},
 		{"valid unicode", "ümlaut ok", true},
+		{"valid min length", "abc", true},
 		{"valid max length", strings.Repeat("a", 1000), true},
 		{"invalid too short", "ab", false},
 		{"invalid trimmed too short", "  a  ", false},
@@ -135,6 +137,7 @@ func TestUsernames(t *testing.T) {
 	}{
 		{"valid nil", nil, true},
 		{"valid empty", []string{}, true},
+		{"valid min element length", []string{"ab"}, true},
 		{"valid multiple", []string{"alice", "bob_1", "a.b-c"}, true},
 		{"valid max element length", []string{strings.Repeat("a", 32)}, true},
 		{"valid max count", repeatStrings("alice", 20), true},

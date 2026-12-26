@@ -5,6 +5,7 @@ import (
 	"context"
 	"flag"
 	"fmt"
+	"io"
 	"os"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -18,16 +19,26 @@ import (
 var version = "dev"
 
 func main() {
+	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
+}
+
+// run parses args and either prints the version or serves MCP over
+// stdio. It returns the process exit code.
+func run(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("aur-mcp", flag.ContinueOnError)
-	fs.SetOutput(os.Stderr)
+	fs.SetOutput(stderr)
 	var showVersion bool
 	fs.BoolVar(&showVersion, "version", false, "print version and exit")
-	if err := fs.Parse(os.Args[1:]); err != nil {
-		os.Exit(1)
+	if err := fs.Parse(args); err != nil {
+		return 1
+	}
+	if fs.NArg() > 0 {
+		fmt.Fprintf(stderr, "aur-mcp: unexpected argument %q\n", fs.Arg(0))
+		return 1
 	}
 	if showVersion {
-		fmt.Printf("aur-mcp %s\n", version)
-		return
+		fmt.Fprintf(stdout, "aur-mcp %s\n", version)
+		return 0
 	}
 
 	srv := mcpserver.New(mcpserver.Deps{
@@ -36,7 +47,8 @@ func main() {
 		Version: version,
 	})
 	if err := srv.Run(context.Background(), &mcp.StdioTransport{}); err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		os.Exit(1)
+		fmt.Fprintln(stderr, err)
+		return 1
 	}
+	return 0
 }

@@ -37,11 +37,23 @@ type Client struct {
 // New returns a Client for the default AUR RPC v5 base URL with a
 // 15 second timeout and User-Agent "aur-mcp/<version>".
 func New(version string) *Client {
+	if version == "" {
+		version = "dev"
+	}
 	return &Client{
 		BaseURL:   DefaultBaseURL,
 		HTTP:      &http.Client{Timeout: 15 * time.Second},
 		UserAgent: "aur-mcp/" + version,
 	}
+}
+
+// httpClient returns the configured HTTP client or a default one with
+// the same 15 second timeout as New.
+func (c *Client) httpClient() *http.Client {
+	if c.HTTP != nil {
+		return c.HTTP
+	}
+	return &http.Client{Timeout: 15 * time.Second}
 }
 
 // Search returns packages matching keyword in the field named by by.
@@ -70,11 +82,7 @@ func (c *Client) do(ctx context.Context, u string) ([]Package, error) {
 	req.Header.Set("User-Agent", userAgent)
 	req.Header.Set("Accept", "application/json")
 
-	httpClient := c.HTTP
-	if httpClient == nil {
-		httpClient = http.DefaultClient
-	}
-	resp, err := httpClient.Do(req)
+	resp, err := c.httpClient().Do(req)
 	if err != nil {
 		return nil, err
 	}
