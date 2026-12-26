@@ -366,6 +366,263 @@ func TestInvocationIsolated(t *testing.T) {
 	}
 }
 
+func TestPullFastForward(t *testing.T) {
+	base := t.TempDir()
+	fileURL := seedBare(t, base, "pkg-a", map[string]string{"PKGBUILD": "pkgname=pkg-a\n"})
+
+	root := t.TempDir()
+	c := &Client{Root: root, GitPath: "git", RemoteBase: fileURL}
+	if _, err := c.Clone(context.Background(), "pkg-a"); err != nil {
+		t.Fatalf("Clone returned error: %v", err)
+	}
+
+	// Add a new commit to the bare repository via a temporary clone.
+	dest := filepath.Join(t.TempDir(), "work")
+	realGit(t, "", "clone", filepath.Join(base, "pkg-a.git"), dest)
+	if err := os.WriteFile(filepath.Join(dest, "newfile.txt"), []byte("new\n"), 0o644); err != nil {
+		t.Fatalf("write newfile.txt: %v", err)
+	}
+	realGit(t, dest, "add", ".")
+	realGit(t, dest, "commit", "-m", "second")
+	realGit(t, dest, "push", "origin", "master")
+
+	if _, err := c.Pull(context.Background(), "pkg-a"); err != nil {
+		t.Fatalf("Pull returned error: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(root, "pkg-a", "newfile.txt")); err != nil {
+		t.Errorf("newfile.txt missing after Pull: %v", err)
+	}
+	if got := realGit(t, filepath.Join(root, "pkg-a"), "log", "-1", "--format=%s"); got != "second" {
+		t.Errorf("HEAD subject after Pull = %q, want %q", got, "second")
+	}
+}
+
+func TestPullRejectsDiverged(t *testing.T) {
+	base := t.TempDir()
+	fileURL := seedBare(t, base, "pkg-a", map[string]string{"PKGBUILD": "pkgname=pkg-a\n"})
+
+	root := t.TempDir()
+	c := &Client{Root: root, GitPath: "git", RemoteBase: fileURL}
+	if _, err := c.Clone(context.Background(), "pkg-a"); err != nil {
+		t.Fatalf("Clone returned error: %v", err)
+	}
+	cloned := filepath.Join(root, "pkg-a")
+
+	// Local commit in the working copy.
+	if err := os.WriteFile(filepath.Join(cloned, "local.txt"), []byte("local\n"), 0o644); err != nil {
+		t.Fatalf("write local.txt: %v", err)
+	}
+	realGit(t, cloned, "add", ".")
+	realGit(t, cloned, "commit", "-m", "local change")
+
+	// Divergent commit in the bare repository via a temporary clone.
+	dest := filepath.Join(t.TempDir(), "work")
+	realGit(t, "", "clone", filepath.Join(base, "pkg-a.git"), dest)
+	if err := os.WriteFile(filepath.Join(dest, "remote.txt"), []byte("remote\n"), 0o644); err != nil {
+		t.Fatalf("write remote.txt: %v", err)
+	}
+	realGit(t, dest, "add", ".")
+	realGit(t, dest, "commit", "-m", "remote change")
+	realGit(t, dest, "push", "origin", "master")
+
+	if _, err := c.Pull(context.Background(), "pkg-a"); err == nil {
+		t.Fatal("Pull returned nil error for diverged history")
+	}
+	if got := realGit(t, cloned, "log", "-1", "--format=%s"); got != "local change" {
+		t.Errorf("HEAD subject after rejected Pull = %q, want %q", got, "local change")
+	}
+}
+
+func TestPushNewCommits(t *testing.T) {
+	base := t.TempDir()
+	fileURL := seedBare(t, base, "pkg-a", map[string]string{"PKGBUILD": "pkgname=pkg-a\n"})
+
+	root := t.TempDir()
+	c := &Client{Root: root, GitPath: "git", RemoteBase: fileURL}
+	if _, err := c.Clone(context.Background(), "pkg-a"); err != nil {
+		t.Fatalf("Clone returned error: %v", err)
+	}
+	cloned := filepath.Join(root, "pkg-a")
+	if err := os.WriteFile(filepath.Join(cloned, "update.txt"), []byte("update\n"), 0o644); err != nil {
+		t.Fatalf("write update.txt: %v", err)
+	}
+	realGit(t, cloned, "add", ".")
+	realGit(t, cloned, "commit", "-m", "push this commit")
+
+	if _, err := c.Push(context.Background(), "pkg-a"); err != nil {
+		t.Fatalf("Push returned error: %v", err)
+	}
+	if got := realGit(t, "", "--git-dir="+filepath.Join(base, "pkg-a.git"), "log", "-1", "--format=%s"); got != "push this commit" {
+		t.Errorf("bare HEAD subject after Push = %q, want %q", got, "push this commit")
+	}
+}
+
+func TestPushCreatesNewPackage(t *testing.T) {
+	base := t.TempDir()
+	emptyBare(t, base, "newpkg")
+	fileURL := "file://" + base + "/"
+
+	root := t.TempDir()
+	c := &Client{Root: root, GitPath: "git", RemoteBase: fileURL}
+	if _, err := c.Clone(context.Background(), "newpkg"); err != nil {
+		t.Fatalf("Clone returned error: %v", err)
+	}
+	cloned := filepath.Join(root, "newpkg")
+	if err := os.WriteFile(filepath.Join(cloned, "PKGBUILD"), []byte("pkgname=newpkg\n"), 0o644); err != nil {
+		t.Fatalf("write PKGBUILD: %v", err)
+	}
+	realGit(t, cloned, "add", ".")
+	realGit(t, cloned, "commit", "-m", "initial")
+
+	if _, err := c.Push(context.Background(), "newpkg"); err != nil {
+		t.Fatalf("Push returned error: %v", err)
+	}
+	if got := realGit(t, "", "--git-dir="+filepath.Join(base, "newpkg.git"), "rev-parse", "--verify", "refs/heads/master"); got == "" {
+		t.Error("refs/heads/master not present in bare repository after Push")
+	}
+}
+
+func TestPullPushRejectTamperedOrigin(t *testing.T) {
+	base := t.TempDir()
+	fileURL := seedBare(t, base, "pkg-a", map[string]string{"PKGBUILD": "pkgname=pkg-a\n"})
+
+	root := t.TempDir()
+	c := &Client{Root: root, GitPath: "git", RemoteBase: fileURL}
+	if _, err := c.Clone(context.Background(), "pkg-a"); err != nil {
+		t.Fatalf("Clone returned error: %v", err)
+	}
+	cloned := filepath.Join(root, "pkg-a")
+	bare := filepath.Join(base, "pkg-a.git")
+	before := realGit(t, "", "--git-dir="+bare, "rev-parse", "refs/heads/master")
+
+	realGit(t, cloned, "remote", "set-url", "origin", "ssh://evil.example/x.git")
+
+	if _, err := c.Pull(context.Background(), "pkg-a"); err == nil {
+		t.Fatal("Pull returned nil error for tampered origin")
+	} else if !strings.Contains(err.Error(), "origin") {
+		t.Errorf("Pull error %q does not mention %q", err, "origin")
+	}
+	if _, err := c.Push(context.Background(), "pkg-a"); err == nil {
+		t.Fatal("Push returned nil error for tampered origin")
+	} else if !strings.Contains(err.Error(), "origin") {
+		t.Errorf("Push error %q does not mention %q", err, "origin")
+	}
+	if got := realGit(t, "", "--git-dir="+bare, "rev-parse", "refs/heads/master"); got != before {
+		t.Errorf("bare master = %q after rejected operations, want unchanged %q", got, before)
+	}
+}
+
+func TestPullPushRejectSymlink(t *testing.T) {
+	base := t.TempDir()
+	fileURL := seedBare(t, base, "pkg-a", map[string]string{"PKGBUILD": "pkgname=pkg-a\n"})
+
+	root := t.TempDir()
+	c := &Client{Root: root, GitPath: "git", RemoteBase: fileURL}
+	if _, err := c.Clone(context.Background(), "pkg-a"); err != nil {
+		t.Fatalf("Clone returned error: %v", err)
+	}
+	if err := os.Symlink(filepath.Join(root, "pkg-a"), filepath.Join(root, "pkg-link")); err != nil {
+		t.Fatalf("symlink pkg-link: %v", err)
+	}
+
+	if _, err := c.Pull(context.Background(), "pkg-link"); err == nil {
+		t.Error("Pull returned nil error for symlinked working copy")
+	}
+	if _, err := c.Push(context.Background(), "pkg-link"); err == nil {
+		t.Error("Push returned nil error for symlinked working copy")
+	}
+}
+
+func TestPullPushRejectMissingWorkCopy(t *testing.T) {
+	root := t.TempDir()
+	c := &Client{Root: root, GitPath: "git", RemoteBase: "file:///nonexistent/"}
+
+	if _, err := c.Pull(context.Background(), "pkg-a"); err == nil {
+		t.Error("Pull returned nil error for missing working copy")
+	}
+	if _, err := c.Push(context.Background(), "pkg-a"); err == nil {
+		t.Error("Push returned nil error for missing working copy")
+	}
+
+	// Directory exists but has no .git.
+	if err := os.MkdirAll(filepath.Join(root, "pkg-a"), 0o755); err != nil {
+		t.Fatalf("mkdir pkg-a: %v", err)
+	}
+	if _, err := c.Pull(context.Background(), "pkg-a"); err == nil {
+		t.Error("Pull returned nil error for working copy without .git")
+	}
+	if _, err := c.Push(context.Background(), "pkg-a"); err == nil {
+		t.Error("Push returned nil error for working copy without .git")
+	}
+}
+
+func TestPushHasNoForceOrTags(t *testing.T) {
+	script := `case "$*" in
+  *get-url*) printf '%s\n' 'ssh://aur@aur.archlinux.org/pkg-a.git' ;;
+  *) printf '%s\n' "$@" ;;
+esac`
+	root := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, "pkg-a", ".git"), 0o755); err != nil {
+		t.Fatalf("mkdir pkg-a/.git: %v", err)
+	}
+	c := &Client{Root: root, GitPath: fakeGit(t, script), RemoteBase: "ssh://aur@aur.archlinux.org/"}
+
+	contains := func(lines []string, want string) bool {
+		for _, line := range lines {
+			if line == want {
+				return true
+			}
+		}
+		return false
+	}
+
+	res, err := c.Push(context.Background(), "pkg-a")
+	if err != nil {
+		t.Fatalf("Push returned error: %v", err)
+	}
+	pushArgs := strings.Split(strings.TrimSpace(res.Stdout), "\n")
+	for _, want := range []string{"push", "ssh://aur@aur.archlinux.org/pkg-a.git", "HEAD:refs/heads/master"} {
+		if !contains(pushArgs, want) {
+			t.Errorf("push argv %q missing %q", pushArgs, want)
+		}
+	}
+	for _, forbidden := range []string{"--force", "-f", "--tags"} {
+		if contains(pushArgs, forbidden) {
+			t.Errorf("push argv %q contains forbidden %q", pushArgs, forbidden)
+		}
+	}
+
+	res, err = c.Pull(context.Background(), "pkg-a")
+	if err != nil {
+		t.Fatalf("Pull returned error: %v", err)
+	}
+	pullArgs := strings.Split(strings.TrimSpace(res.Stdout), "\n")
+	for _, want := range []string{"pull", "--ff-only", "ssh://aur@aur.archlinux.org/pkg-a.git", "master"} {
+		if !contains(pullArgs, want) {
+			t.Errorf("pull argv %q missing %q", pullArgs, want)
+		}
+	}
+}
+
+func TestPullPushRejectBadPkgbase(t *testing.T) {
+	for _, bad := range []string{"../evil", "a/b", "-x", "", "Bad"} {
+		t.Run(bad, func(t *testing.T) {
+			root := t.TempDir()
+			c := &Client{Root: root, GitPath: fakeGit(t, "exit 99"), RemoteBase: "file:///nonexistent/"}
+			if _, err := c.Pull(context.Background(), bad); err == nil {
+				t.Errorf("Pull(%q) returned nil error", bad)
+			} else if !errors.Is(err, validate.ErrInvalid) {
+				t.Errorf("Pull(%q) error %v does not wrap validate.ErrInvalid", bad, err)
+			}
+			if _, err := c.Push(context.Background(), bad); err == nil {
+				t.Errorf("Push(%q) returned nil error", bad)
+			} else if !errors.Is(err, validate.ErrInvalid) {
+				t.Errorf("Push(%q) error %v does not wrap validate.ErrInvalid", bad, err)
+			}
+		})
+	}
+}
+
 func TestCommandError(t *testing.T) {
 	c := &Client{
 		Root:       t.TempDir(),

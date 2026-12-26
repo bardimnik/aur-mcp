@@ -128,6 +128,64 @@ func (c *Client) List(ctx context.Context) ([]string, error) {
 	return result, nil
 }
 
+// Pull fast-forwards an existing working copy from its verified origin
+// remote. It refuses diverged histories and never falls back to a merge.
+func (c *Client) Pull(ctx context.Context, pkgbase string) (Result, error) {
+	path, url, err := c.existingWorkPath(ctx, pkgbase)
+	if err != nil {
+		return Result{}, err
+	}
+	return c.run(ctx, "", "-C", path, "pull", "--ff-only", url, "master")
+}
+
+// Push pushes HEAD of an existing working copy to master of its verified
+// origin remote. It never uses --force and never pushes tags.
+func (c *Client) Push(ctx context.Context, pkgbase string) (Result, error) {
+	path, url, err := c.existingWorkPath(ctx, pkgbase)
+	if err != nil {
+		return Result{}, err
+	}
+	return c.run(ctx, "", "-C", path, "push", url, "HEAD:refs/heads/master")
+}
+
+// existingWorkPath validates pkgbase and Root and returns the working copy
+// path together with the expected origin URL, after verifying that the
+// working copy exists and is not a symlink, that <path>/.git is a real
+// directory and not a symlink, and that the origin remote still points at
+// the expected URL.
+func (c *Client) existingWorkPath(ctx context.Context, pkgbase string) (string, string, error) {
+	path, err := c.workPath(pkgbase)
+	if err != nil {
+		return "", "", err
+	}
+	info, err := os.Lstat(path)
+	if err != nil {
+		return "", "", fmt.Errorf("stat working copy %s: %w", path, err)
+	}
+	if info.Mode()&os.ModeSymlink != 0 {
+		return "", "", fmt.Errorf("working copy %q is a symlink", path)
+	}
+	if !info.IsDir() {
+		return "", "", fmt.Errorf("working copy %q is not a directory", path)
+	}
+	dotGit, err := os.Lstat(filepath.Join(path, ".git"))
+	if err != nil {
+		return "", "", fmt.Errorf("stat %s/.git: %w", path, err)
+	}
+	if dotGit.Mode()&os.ModeSymlink != 0 || !dotGit.IsDir() {
+		return "", "", fmt.Errorf("%s/.git is not a real directory", path)
+	}
+	url := c.remoteURL(pkgbase)
+	res, err := c.run(ctx, "", "-C", path, "remote", "get-url", "origin")
+	if err != nil {
+		return "", "", fmt.Errorf("get origin remote for %s: %w", path, err)
+	}
+	if got := strings.TrimSpace(res.Stdout); got != url {
+		return "", "", fmt.Errorf("origin remote mismatch: got %q, want %q", got, url)
+	}
+	return path, url, nil
+}
+
 // remoteURL returns the clone URL for pkgbase, applying the default remote
 // base when RemoteBase is empty.
 func (c *Client) remoteURL(pkgbase string) string {
