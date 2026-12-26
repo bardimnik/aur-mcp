@@ -1,6 +1,6 @@
 package rpc
 
-// Package holds one AUR package as returned by the RPC v5 API.
+// Package describes one AUR package as returned by the AUR RPC v5 interface.
 // JSON tags match the RPC field names exactly; slice fields use
 // omitempty, pointer fields distinguish "absent" from zero values.
 type Package struct {

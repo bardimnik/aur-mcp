@@ -98,6 +98,9 @@ func (c *Client) do(ctx context.Context, u string) ([]Package, error) {
 		return nil, err
 	}
 	if env.Type == "error" || env.Error != "" {
+		if env.Error == "" {
+			return nil, fmt.Errorf("aur rpc: server returned error")
+		}
 		return nil, fmt.Errorf("aur rpc: %s", env.Error)
 	}
 	if env.Results == nil {

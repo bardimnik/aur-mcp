@@ -106,6 +106,22 @@ func TestRPCErrorType(t *testing.T) {
 	}
 }
 
+func TestRPCErrorTypeEmptyError(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"version":5,"type":"error","resultcount":0,"results":[]}`))
+	}))
+	defer ts.Close()
+
+	_, err := newTestClient(ts).Search(context.Background(), "gtk", "name")
+	if err == nil {
+		t.Fatal("expected error, got nil")
+	}
+	if !strings.Contains(err.Error(), "aur rpc: server returned error") {
+		t.Errorf("error = %q, want it to contain %q", err, "aur rpc: server returned error")
+	}
+}
+
 func TestBadStatus(t *testing.T) {
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "service unavailable", http.StatusServiceUnavailable)

@@ -162,7 +162,9 @@ func (c *Client) Help(ctx context.Context) (Result, error) {
 }
 
 // quote returns s wrapped in POSIX single quotes, with embedded
-// single quotes escaped as '\”.
+// single quotes escaped as:
+//
+//	'\''
 func quote(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
