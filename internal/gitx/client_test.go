@@ -720,6 +720,91 @@ func TestPullPushRejectCommandConfig(t *testing.T) {
 	}
 }
 
+func TestPullPushRejectWorktreeConfig(t *testing.T) {
+	base := t.TempDir()
+	fileURL := seedBare(t, base, "pkg-a", map[string]string{"PKGBUILD": "pkgname=pkg-a\n"})
+
+	root := t.TempDir()
+	c := &Client{Root: root, GitPath: "git", RemoteBase: fileURL}
+	if _, err := c.Clone(context.Background(), "pkg-a"); err != nil {
+		t.Fatalf("Clone returned error: %v", err)
+	}
+	cloned := filepath.Join(root, "pkg-a")
+	marker := filepath.Join(t.TempDir(), "marker")
+	// Enable worktree config and place a command-valued key in
+	// .git/config.worktree, where the plain .git/config scan would miss it.
+	realGit(t, cloned, "config", "extensions.worktreeConfig", "true")
+	realGit(t, cloned, "config", "--worktree", "core.sshCommand", "touch "+marker)
+	if _, err := os.Stat(filepath.Join(cloned, ".git", "config.worktree")); err != nil {
+		t.Fatalf("config.worktree not created: %v", err)
+	}
+
+	if _, err := c.Pull(context.Background(), "pkg-a"); err == nil {
+		t.Error("Pull returned nil error for core.sshCommand in config.worktree")
+	}
+	if _, err := c.Push(context.Background(), "pkg-a"); err == nil {
+		t.Error("Push returned nil error for core.sshCommand in config.worktree")
+	}
+	if _, err := os.Stat(marker); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("marker file exists (stat err = %v), command config was executed", err)
+	}
+}
+
+func TestPullPushRejectWorktreeConfigWithoutExtension(t *testing.T) {
+	base := t.TempDir()
+	fileURL := seedBare(t, base, "pkg-a", map[string]string{"PKGBUILD": "pkgname=pkg-a\n"})
+
+	root := t.TempDir()
+	c := &Client{Root: root, GitPath: "git", RemoteBase: fileURL}
+	if _, err := c.Clone(context.Background(), "pkg-a"); err != nil {
+		t.Fatalf("Clone returned error: %v", err)
+	}
+	cloned := filepath.Join(root, "pkg-a")
+	marker := filepath.Join(t.TempDir(), "marker")
+	// A present config.worktree is scanned even without
+	// extensions.worktreeConfig, as layered defense.
+	if err := os.WriteFile(filepath.Join(cloned, ".git", "config.worktree"),
+		[]byte("[core]\n\tsshCommand = touch "+marker+"\n"), 0o644); err != nil {
+		t.Fatalf("write config.worktree: %v", err)
+	}
+
+	if _, err := c.Pull(context.Background(), "pkg-a"); err == nil {
+		t.Error("Pull returned nil error for core.sshCommand in config.worktree")
+	}
+	if _, err := c.Push(context.Background(), "pkg-a"); err == nil {
+		t.Error("Push returned nil error for core.sshCommand in config.worktree")
+	}
+	if _, err := os.Stat(marker); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("marker file exists (stat err = %v), command config was executed", err)
+	}
+}
+
+func TestPullPushRejectWorktreeConfigSymlink(t *testing.T) {
+	base := t.TempDir()
+	fileURL := seedBare(t, base, "pkg-a", map[string]string{"PKGBUILD": "pkgname=pkg-a\n"})
+
+	root := t.TempDir()
+	c := &Client{Root: root, GitPath: "git", RemoteBase: fileURL}
+	if _, err := c.Clone(context.Background(), "pkg-a"); err != nil {
+		t.Fatalf("Clone returned error: %v", err)
+	}
+	cloned := filepath.Join(root, "pkg-a")
+	target := filepath.Join(t.TempDir(), "target.conf")
+	if err := os.WriteFile(target, []byte(""), 0o644); err != nil {
+		t.Fatalf("write symlink target: %v", err)
+	}
+	if err := os.Symlink(target, filepath.Join(cloned, ".git", "config.worktree")); err != nil {
+		t.Fatalf("symlink config.worktree: %v", err)
+	}
+
+	if _, err := c.Pull(context.Background(), "pkg-a"); err == nil {
+		t.Error("Pull returned nil error for symlinked config.worktree")
+	}
+	if _, err := c.Push(context.Background(), "pkg-a"); err == nil {
+		t.Error("Push returned nil error for symlinked config.worktree")
+	}
+}
+
 func TestPushRejectsPushURLMismatch(t *testing.T) {
 	base := t.TempDir()
 	fileURL := seedBare(t, base, "pkg-a", map[string]string{"PKGBUILD": "pkgname=pkg-a\n"})

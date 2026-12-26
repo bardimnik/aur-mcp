@@ -213,12 +213,32 @@ func (c *Client) existingWorkPath(ctx context.Context, pkgbase string) (string, 
 // command-valued keys). Checking the fetch URL alone is not enough: a
 // local url.*.pushInsteadOf or include.path can redirect a push past the
 // origin check, and command-valued keys run even on pull. The local config
-// file is read directly with --no-includes so includes cannot hide keys.
+// files are read directly with --no-includes so includes cannot hide keys.
+// extensions.* is rejected because extensions.worktreeConfig would make
+// git honour .git/config.worktree; that file is scanned as well whenever
+// present, as layered defense.
 func (c *Client) rejectUnsafeLocalConfig(ctx context.Context, path string) error {
-	res, err := c.run(ctx, "", "-C", path, "config", "--file",
-		filepath.Join(path, ".git", "config"), "--list", "--name-only", "--no-includes")
+	if err := c.scanLocalConfigFile(ctx, path, filepath.Join(path, ".git", "config")); err != nil {
+		return err
+	}
+	worktreeConfig := filepath.Join(path, ".git", "config.worktree")
+	info, err := os.Lstat(worktreeConfig)
 	if err != nil {
-		return fmt.Errorf("read repository-local config for %s: %w", path, err)
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		return fmt.Errorf("stat %s: %w", worktreeConfig, err)
+	}
+	if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
+		return fmt.Errorf("unsafe repository-local config file %s: not a regular file", worktreeConfig)
+	}
+	return c.scanLocalConfigFile(ctx, path, worktreeConfig)
+}
+
+func (c *Client) scanLocalConfigFile(ctx context.Context, path, file string) error {
+	res, err := c.run(ctx, "", "-C", path, "config", "--file", file, "--list", "--name-only", "--no-includes")
+	if err != nil {
+		return fmt.Errorf("read repository-local config %s: %w", file, err)
 	}
 	for _, line := range strings.Split(res.Stdout, "\n") {
 		key := strings.ToLower(strings.TrimSpace(line))
@@ -233,7 +253,7 @@ func (c *Client) rejectUnsafeLocalConfig(ctx context.Context, path string) error
 }
 
 func isUnsafeLocalConfigKey(key string) bool {
-	for _, prefix := range []string{"url.", "include.", "includeif.", "filter.", "credential."} {
+	for _, prefix := range []string{"url.", "include.", "includeif.", "filter.", "credential.", "extensions."} {
 		if strings.HasPrefix(key, prefix) {
 			return true
 		}
