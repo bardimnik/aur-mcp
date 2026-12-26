@@ -75,19 +75,20 @@ func (f *fakeAccount) Help(_ context.Context) (sshx.Result, error) {
 
 func TestCommandText(t *testing.T) {
 	cases := []struct {
-		name string
-		in   sshx.Result
-		want string
+		name   string
+		stdout string
+		stderr string
+		want   string
 	}{
-		{"empty", sshx.Result{}, "ok"},
-		{"stdout only", sshx.Result{Stdout: "pkg-a\npkg-b\n"}, "pkg-a\npkg-b"},
-		{"stderr only", sshx.Result{Stderr: "warning: filed\n"}, "warning: filed"},
-		{"both", sshx.Result{Stdout: "out\n", Stderr: "warning: w\n"}, "out\nwarning: w"},
+		{"empty", "", "", "ok"},
+		{"stdout only", "pkg-a\npkg-b\n", "", "pkg-a\npkg-b"},
+		{"stderr only", "", "warning: filed\n", "warning: filed"},
+		{"both", "out\n", "warning: w\n", "out\nwarning: w"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := commandText(tc.in); got != tc.want {
-				t.Errorf("commandText(%+v) = %q, want %q", tc.in, got, tc.want)
+			if got := commandText(tc.stdout, tc.stderr); got != tc.want {
+				t.Errorf("commandText(%q, %q) = %q, want %q", tc.stdout, tc.stderr, got, tc.want)
 			}
 		})
 	}

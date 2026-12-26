@@ -6,7 +6,8 @@
 on an Arch User Repository (AUR) account. Account actions are performed with
 `ssh` against `aur.archlinux.org`, using the SSH key already loaded in the
 user's `ssh-agent`; package lookups use the read-only AUR RPC v5 API over
-HTTPS. The server holds no credentials of its own.
+HTTPS; and package working copies use `git` over SSH against
+`aur.archlinux.org`. The server holds no credentials of its own.
 
 This document describes the threat model, trust boundaries, and what the
 server does and does not guarantee.
@@ -51,6 +52,37 @@ server does and does not guarantee.
   MCP protocol.
 - **Bounded RPC access.** RPC requests use HTTPS, a 15-second timeout, and
   an 8 MiB response-size limit.
+- **Git operations are confined.** The `gitx` package is the only place
+  git is invoked. Clone/pull/push use only the fixed URL
+  `ssh://aur@aur.archlinux.org/<pkgbase>.git` and branch `master`: clone
+  sets `init.defaultBranch=master`, pull is `--ff-only` through the
+  verified `origin` remote (refreshing `origin/master`), and push sends
+  `HEAD` to `refs/heads/master`. There is no `--force`, no tag pushing,
+  and no arbitrary refspec. Before pull/push the server checks that the
+  working copy is a real directory (not a symlink, and `.git` is a
+  directory, not a symlink), that both the fetch and push URLs of
+  `origin` still equal the expected URL, and that the repository-local
+  `.git/config` contains no keys that could rewrite URLs or execute
+  commands: `url.*` (including `pushInsteadOf`), `include.*` / `includeIf.*`,
+  `filter.*`, `credential.*`, `remote.origin.pushUrl`, or command-valued
+  keys such as `core.sshCommand`, `core.hookspath`, `core.fsmonitor`,
+  `core.askpass`, `core.gitProxy`, and `core.pager`. A tampered `origin`,
+  mismatching push URL, or such a local config key is an error, so a
+  repository-local config cannot redirect a push past the `origin` check.
+- **Isolated git environment.** Every git invocation starts with
+  `-c core.hooksPath=/dev/null` and runs with
+  `GIT_CONFIG_GLOBAL=/dev/null`, `GIT_CONFIG_SYSTEM=/dev/null`,
+  `GIT_CONFIG_NOSYSTEM=1`, `GIT_TERMINAL_PROMPT=0`, and SSH in batch mode
+  (`GIT_SSH_COMMAND=ssh -o BatchMode=yes -o ConnectTimeout=15`), so
+  user/system git configuration and hooks cannot influence the operation.
+  Repository-local configuration is not trusted either: pull/push read
+  `<path>/.git/config` with `--no-includes` and reject the URL-rewriting
+  and command-executing keys listed above before any transport runs.
+  Working-copy paths are contained under the `--root` directory (default
+  `~/aur-pkgs`, rejected if relative); symlinks are rejected.
+- **No commits, no deletion.** The server never creates commits and has no
+  package-deletion operation (deletion is a maintainer `disown` or a web
+  deletion request; `aur_restore` restores a deleted package).
 
 ## What the server does not guarantee
 
@@ -70,6 +102,13 @@ server does and does not guarantee.
   Accept the host key once manually (for example, with a first
   `ssh aur.archlinux.org`) before using the server; do not disable host-key
   checking.
+- **Working-copy contents.** The server guarantees nothing about the
+  safety or correctness of `PKGBUILD` files or other contents the agent
+  edits and commits in a working copy; that responsibility lies with the
+  agent and the user who approves the push.
+- **Git binary from `PATH`.** Git operations resolve `git` (and `ssh`)
+  through `PATH`; a compromised `PATH` or git binary can subvert them, just
+  as for the `ssh` binary used by account commands.
 
 ## Reporting a vulnerability
 
