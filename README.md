@@ -1,5 +1,7 @@
 # aur-mcp
 
+[Русская версия](README.ru.md) · [Detailed usage scenarios](docs/USAGE.md)
+
 A local stdio MCP server that gives an AI agent access to your AUR account:
 maintainer commands over SSH (`aur.archlinux.org`) and package search and
 info via the read-only AUR RPC v5 API.
